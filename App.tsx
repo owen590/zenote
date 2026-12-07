@@ -601,17 +601,23 @@ const App: React.FC = () => {
   const lastAutoSyncHashRef = useRef<string>('');
   const autoSyncFollowUpTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const runGitHubSync = async (mode: SyncMode, opts?: { quiet?: boolean }) => {
-    if (!githubToken.trim()) {
+  // 注意：设置弹窗里的「双向同步」按钮是先保存、再同步；保存只是 setState，
+  // 同一 tick 里这里读到的 githubToken 还是旧值，所以允许调用方直接传刚填好的值。
+  const runGitHubSync = async (
+    mode: SyncMode,
+    opts?: { quiet?: boolean; token?: string; owner?: string; repo?: string; branch?: string },
+  ) => {
+    const token = (opts?.token ?? githubToken).trim();
+    if (!token) {
       setSyncStatus('请先配置 GitHub Token（设置 → 同步）');
       return;
     }
     if (syncInProgressRef.current) return;
     const config: GitHubConfig = {
-      token: githubToken.trim(),
-      owner: githubOwner.trim() || 'owen590',
-      repo: githubRepo.trim() || 'my-notes',
-      branch: githubBranch.trim() || 'main',
+      token,
+      owner: (opts?.owner ?? githubOwner).trim() || 'owen590',
+      repo: (opts?.repo ?? githubRepo).trim() || 'my-notes',
+      branch: (opts?.branch ?? githubBranch).trim() || 'main',
     };
     const quiet = opts?.quiet ?? false;
     try {
@@ -652,7 +658,7 @@ const App: React.FC = () => {
         }, 5000);
       }
       // 若同步期间本地又有新改动，安排一次跟进同步
-      if (autoSyncEnabled && githubToken.trim()) {
+      if (autoSyncEnabled && token) {
         if (notesFingerprint(notesRef.current) !== lastAutoSyncHashRef.current) {
           if (autoSyncFollowUpTimer.current) clearTimeout(autoSyncFollowUpTimer.current);
           autoSyncFollowUpTimer.current = setTimeout(() => {
@@ -749,7 +755,12 @@ const App: React.FC = () => {
 
 
   // GitHub 同步：双向 / 仅下载 / 仅上传
-  const handleBidirectionalSync = () => runGitHubSync('bidirectional');
+  const handleBidirectionalSync = (override?: {
+    token?: string;
+    owner?: string;
+    repo?: string;
+    branch?: string;
+  }) => runGitHubSync('bidirectional', override);
   const handleDownloadSync = () => runGitHubSync('pull');
   const handleManualSync = () => runGitHubSync('push');
 
@@ -1757,7 +1768,14 @@ const App: React.FC = () => {
               <button
                 onClick={() => {
                   handleSaveSettings(false);
-                  handleBidirectionalSync();
+                  // 直接传刚填好的值：保存只是 setState，要等下一次渲染才生效，
+                  // 如果这里只读 App 状态，第一次点会读到旧的空 Token，同步直接报错
+                  handleBidirectionalSync({
+                    token: localGithubToken,
+                    owner: localGithubOwner,
+                    repo: localGithubRepo,
+                    branch: localGithubBranch,
+                  });
                 }}
                 disabled={syncInProgress || !localGithubToken}
                 className={`px-6 py-2 rounded-lg font-medium transition-colors flex items-center justify-center gap-2 ${!localGithubToken ? 'bg-zinc-300 dark:bg-zinc-600 text-zinc-500 dark:text-zinc-400 cursor-not-allowed' : syncInProgress ? 'bg-accent-400 dark:bg-accent-700 text-white' : 'bg-accent-600 hover:bg-accent-700 dark:bg-accent-600 dark:hover:bg-accent-700 text-white'}`}
