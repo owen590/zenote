@@ -8,54 +8,6 @@ export default defineConfig(({ mode }) => {
       server: {
         port: 3000,
         host: '0.0.0.0',
-        proxy: {
-          // WebDAV proxy configuration for development environment
-          '^/dav': {
-            target: 'https://dav.jianguoyun.com',
-            changeOrigin: true,
-            secure: false,
-            rewrite: (path) => path,
-            configure: (proxy, options) => {
-              // Add debug logging
-              proxy.on('proxyReq', (proxyReq, req, res) => {
-                console.log('Proxy Request:', req.method, req.url, '->', options.target + proxyReq.path);
-                
-                // 确保传递所有必要的请求头
-                if (req.headers.authorization) {
-                  proxyReq.setHeader('Authorization', req.headers.authorization);
-                }
-                if (req.headers['content-type']) {
-                  proxyReq.setHeader('Content-Type', req.headers['content-type']);
-                }
-                if (req.headers['user-agent']) {
-                  proxyReq.setHeader('User-Agent', req.headers['user-agent']);
-                }
-                if (req.headers.depth) {
-                  proxyReq.setHeader('Depth', req.headers.depth);
-                }
-                
-                // 设置坚果云需要的特殊头
-                proxyReq.setHeader('Accept', '*/*');
-                proxyReq.setHeader('Cache-Control', 'no-cache');
-              });
-              
-              proxy.on('proxyRes', (proxyRes, req, res) => {
-                console.log('Proxy Response:', proxyRes.statusCode, req.method, req.url);
-                if (proxyRes.statusCode >= 400) {
-                  console.log('Response Headers:', proxyRes.headers);
-                }
-              });
-              
-              proxy.on('error', (err, req, res) => {
-                console.error('Proxy Error:', err, req.method, req.url);
-              });
-            },
-            // 允许所有请求方法，包括 WebDAV 特殊方法
-            ws: false,
-            // 增加超时时间
-            timeout: 60000
-          }
-        }
       },
       plugins: [react()],
       define: {

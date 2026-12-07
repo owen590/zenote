@@ -14,7 +14,14 @@ import {
   X,
   Check
 } from 'lucide-react';
-import { createClient } from 'webdav';
+import {
+  reconcileGitHub,
+  GITHUB_STATE_KEY,
+  notesFingerprint,
+  type GitHubConfig,
+  type GitHubSyncState,
+  type SyncMode,
+} from './services/githubSync';
 
 // Lazy load heavy components for faster initial load
 const NoteEditor = React.lazy(() => import('./components/NoteEditor'));
@@ -184,11 +191,11 @@ const App: React.FC = () => {
       'darkMode': '深色模式',
       'newNote': '新建笔记',
       'createNote': '创建笔记',
-      'webdavSync': 'WebDAV 同步',
-      'syncNotes': '将您的笔记与 WebDAV 服务器同步',
-      'serverUrl': '服务器地址',
-      'username': '用户名',
-      'password': '密码',
+      'githubSync': 'GitHub 同步',
+      'syncNotes': '将您的笔记与 GitHub 仓库同步',
+      'githubToken': 'GitHub Token',
+      'githubOwner': '仓库所有者',
+      'githubRepo': '仓库名',
       'accessToken': '访问令牌',
       'folderId': '文件夹 ID',
       'signOut': '退出登录',
@@ -271,11 +278,11 @@ const App: React.FC = () => {
       'apiKeyRemovedSuccess': 'API 密钥已移除！',
       'apiKeyCleared': 'API 密钥已清除！',
       'autoSync': '自动同步',
-      'syncFolder': '同步文件夹',
+      'githubBranch': '分支',
       'syncDeletion': '同步删除',
       'syncDeletionDesc': '启用后，删除的笔记也会从云端删除',
       'bidirectionalSync': '双向同步',
-      'deviceName': '设备名'
+      'githubTokenTip': '在 GitHub 设置里建一个 fine-grained Token，只给这个仓库 Contents 读写权限，粘贴到这里。Token 只存在这台设备上。'
     },
     'en-US': {
       'language': 'Language',
@@ -285,11 +292,11 @@ const App: React.FC = () => {
       'darkMode': 'Dark Mode',
       'newNote': 'New Note',
       'createNote': 'Create Note',
-      'webdavSync': 'WebDAV Sync',
-      'syncNotes': 'Sync your notes with a WebDAV server',
-      'serverUrl': 'Server URL',
-      'username': 'Username',
-      'password': 'Password',
+      'githubSync': 'GitHub Sync',
+      'syncNotes': 'Sync your notes with your GitHub repository',
+      'githubToken': 'GitHub Token',
+      'githubOwner': 'Repository owner',
+      'githubRepo': 'Repository',
       'accessToken': 'Access Token',
       'folderId': 'Folder ID',
       'signOut': 'Sign Out',
@@ -372,11 +379,11 @@ const App: React.FC = () => {
       'apiKeyRemovedSuccess': 'API key removed successfully!',
       'apiKeyCleared': 'API key cleared!',
       'autoSync': 'Auto Sync',
-      'syncFolder': 'Sync Folder',
+      'githubBranch': 'Branch',
       'syncDeletion': 'Sync Deletion',
       'syncDeletionDesc': 'When enabled, deleted notes will also be removed from cloud',
       'bidirectionalSync': 'Bidirectional Sync',
-      'deviceName': 'Device Name'
+      'githubTokenTip': 'Create a fine-grained token in GitHub settings with Contents read & write access to this repository only, and paste it here. The token stays on this device.'
     },
     'ja-JP': {
       'language': '言語',
@@ -386,11 +393,11 @@ const App: React.FC = () => {
       'darkMode': 'ダークモード',
       'newNote': '新規ノート',
       'createNote': 'ノート作成',
-      'webdavSync': 'WebDAV 同期',
-      'syncNotes': 'WebDAV サーバーとノートを同期',
-      'serverUrl': 'サーバー URL',
-      'username': 'ユーザー名',
-      'password': 'パスワード',
+      'githubSync': 'GitHub 同期',
+      'syncNotes': 'GitHub リポジトリとノートを同期',
+      'githubToken': 'GitHub トークン',
+      'githubOwner': 'リポジトリ所有者',
+      'githubRepo': 'リポジトリ名',
       'accessToken': 'アクセストークン',
       'folderId': 'フォルダ ID',
       'signOut': 'サインアウト',
@@ -473,11 +480,11 @@ const App: React.FC = () => {
       'apiKeyRemovedSuccess': 'API キーが正常に削除されました！',
       'apiKeyCleared': 'API キーが正常にクリアされました！',
       'autoSync': '自動同期',
-      'syncFolder': '同期フォルダ',
+      'githubBranch': 'ブランチ',
       'syncDeletion': '削除同期',
       'syncDeletionDesc': '有効にすると、削除されたノートもクラウドから削除されます',
       'bidirectionalSync': '双方向同期',
-      'deviceName': 'デバイス名'
+      'githubTokenTip': 'GitHub の設定で、このリポジトリの Contents 読み書き権限だけを持つ fine-grained トークンを作成して貼り付けてください。トークンはこのデバイス上にのみ保存されます。'
     }
   }), []);
 
@@ -488,28 +495,26 @@ const App: React.FC = () => {
   };
 
   // Sync Settings
-  // WebDAV Sync Settings
+  // GitHub Sync Settings — 同步到用户的 GitHub 仓库（默认 owen590/my-notes）
 
-  // WebDAV Sync Settings - 默认启用，不需要开关
-  const webdavEnabled = true; // 始终启用
   const [autoSyncEnabled, setAutoSyncEnabled] = useState<boolean>(() => {
     // 默认启用自动同步
     const saved = localStorage.getItem('zenote_auto_sync');
     return saved === null || saved === 'true';
   });
-  const [syncUrl, setSyncUrl] = useState<string>(() => {
-    return localStorage.getItem('zenote_sync_url') || '';
+  const [githubToken, setGithubToken] = useState<string>(() => {
+    return localStorage.getItem('zenote_github_token') || '';
   });
-  const [syncUsername, setSyncUsername] = useState<string>(() => {
-    return localStorage.getItem('zenote_sync_username') || '';
+  const [githubOwner, setGithubOwner] = useState<string>(() => {
+    return localStorage.getItem('zenote_github_owner') || 'owen590';
   });
-  const [syncPassword, setSyncPassword] = useState<string>(() => {
-    return localStorage.getItem('zenote_sync_password') || '';
+  const [githubRepo, setGithubRepo] = useState<string>(() => {
+    return localStorage.getItem('zenote_github_repo') || 'my-notes';
   });
-  const [syncFolder, setSyncFolder] = useState<string>(() => {
-    return localStorage.getItem('zenote_sync_folder') || 'zenote-notes/';
+  const [githubBranch, setGithubBranch] = useState<string>(() => {
+    return localStorage.getItem('zenote_github_branch') || 'main';
   });
-  
+
   // 添加删除记录状态，用于跟踪本地删除的笔记
   const [deletedNoteIds, setDeletedNoteIds] = useState<Set<string>>(() => {
     try {
@@ -534,42 +539,54 @@ const App: React.FC = () => {
   const [syncDeletion, setSyncDeletion] = useState<boolean>(() => {
     return localStorage.getItem('zenote_sync_deletion') === 'true';
   });
-  
-  // 设备名设置，用于WebDAV同步时的文件名前缀
-  const [deviceName, setDeviceName] = useState<string>(() => {
-    // 默认设备名为"Device_"+随机字符串
-    return localStorage.getItem('zenote_device_name') || `Device_${Math.random().toString(36).substring(2, 8)}`;
-  });
 
   // Common Sync State
   const [syncInProgress, setSyncInProgress] = useState<boolean>(false);
   const [syncStatus, setSyncStatus] = useState<string>('');
-  
-  // Auto-sync debounce timer
-  const syncDebounceTimer = useRef<NodeJS.Timeout | null>(null);
+  const syncInProgressRef = useRef(false);
 
+  // 最新笔记的引用，供同步完成后的跟进判断使用
+  const notesRef = useRef(notes);
+  notesRef.current = notes;
 
-
-
-
-
-
-  // Auto-save WebDAV settings when they change - webdavEnabled 现在始终为 true
-  useEffect(() => {
-    localStorage.setItem('zenote_sync_url', syncUrl);
-  }, [syncUrl]);
-
-  useEffect(() => {
-    localStorage.setItem('zenote_sync_username', syncUsername);
-  }, [syncUsername]);
-
-  useEffect(() => {
-    localStorage.setItem('zenote_sync_password', syncPassword);
-  }, [syncPassword]);
+  // GitHub 同步状态：记录每个仓库文件上次同步时的 blob sha 与本地内容 hash
+  const [githubState, setGithubState] = useState<GitHubSyncState>(() => {
+    try {
+      const saved = localStorage.getItem(GITHUB_STATE_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (parsed && parsed.version === 1 && parsed.files) return parsed as GitHubSyncState;
+      }
+    } catch (error) {
+      console.error('Failed to load GitHub sync state:', error);
+    }
+    return { version: 1, files: {} };
+  });
 
   useEffect(() => {
-    localStorage.setItem('zenote_sync_folder', syncFolder);
-  }, [syncFolder]);
+    try {
+      localStorage.setItem(GITHUB_STATE_KEY, JSON.stringify(githubState));
+    } catch (error) {
+      console.error('Failed to save GitHub sync state:', error);
+    }
+  }, [githubState]);
+
+  // Auto-save GitHub settings when they change
+  useEffect(() => {
+    localStorage.setItem('zenote_github_token', githubToken);
+  }, [githubToken]);
+
+  useEffect(() => {
+    localStorage.setItem('zenote_github_owner', githubOwner);
+  }, [githubOwner]);
+
+  useEffect(() => {
+    localStorage.setItem('zenote_github_repo', githubRepo);
+  }, [githubRepo]);
+
+  useEffect(() => {
+    localStorage.setItem('zenote_github_branch', githubBranch);
+  }, [githubBranch]);
 
   useEffect(() => {
     localStorage.setItem('zenote_sync_deletion', syncDeletion.toString());
@@ -579,563 +596,90 @@ const App: React.FC = () => {
     localStorage.setItem('zenote_auto_sync', autoSyncEnabled.toString());
   }, [autoSyncEnabled]);
 
-  useEffect(() => {
-    localStorage.setItem('zenote_device_name', deviceName);
-  }, [deviceName]);
+  // GitHub 同步执行器：双向 / 仅下载 / 仅上传
+  const lastAutoSyncHashRef = useRef<string>('');
+  const autoSyncFollowUpTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  // Define syncFromWebDAV function to download notes from WebDAV
-  const syncFromWebDAV = useCallback(async (url: string, username: string, password: string): Promise<Note[]> => {
-    // Validate URL format
-    if (!url.startsWith('http://') && !url.startsWith('https://')) {
-      throw new Error('WebDAV URL必须以http://或https://开头');
+  const runGitHubSync = async (mode: SyncMode, opts?: { quiet?: boolean }) => {
+    if (!githubToken.trim()) {
+      setSyncStatus('请先配置 GitHub Token（设置 → 同步）');
+      return;
     }
-
-    // Additional URL validation
-    if (!url.endsWith('/')) {
-      url = url + '/';
-      console.log('Added trailing slash to URL:', url);
-    }
-
-    // Check if we're in a browser environment
-    const isBrowser = typeof window !== 'undefined' && !((window as any).Capacitor && (window as any).Capacitor.isNative);
-    
-    // Detect Nutstore (坚果云) to provide better tips and use proxy
-    const isNutstore = url.includes('jianguoyun.com');
-    
-    // Determine if we're in local development environment
-    const isLocalDev = isBrowser && (window.location.origin.includes('localhost') || window.location.origin.includes('127.0.0.1'));
-    
-    // Use proxy path for Nutstore in both local development and Vercel environment
-    let clientUrl = url;
-    if (isBrowser && isNutstore) {
-      // For Nutstore, use the full proxy path that matches Vercel rewrite rules
-      clientUrl = '/dav/';
-      console.log('Using proxy URL for Nutstore:', clientUrl, 'in', isLocalDev ? 'local' : 'Vercel', 'environment');
-    }
-
-    // Create WebDAV client
-    const client = createClient(clientUrl, {
-      username,
-      password,
-      headers: {
-        'User-Agent': 'Zenote WebDAV Client',
-        'Accept': '*/*',
-        'Cache-Control': 'no-cache'
-      }
-    });
-
-    console.log('Attempting to download from WebDAV:', {
-      baseUrl: url,
-      clientUrl: clientUrl,
-      syncFolder: syncFolder
-    });
-
-    // Create directory path
-    let dirPath = syncFolder;
-    // 确保路径格式正确，避免双斜杠
-    if (!dirPath.endsWith('/')) {
-      dirPath = dirPath + '/';
-    }
-    if (!dirPath.startsWith('/')) {
-      dirPath = '/' + dirPath;
-    }
-    // 移除可能的双斜杠
-    dirPath = dirPath.replace(/\/+/g, '/');
-
-    console.log('Processed dirPath for download:', dirPath);
-    console.log('Original syncFolder:', syncFolder);
-
+    if (syncInProgressRef.current) return;
+    const config: GitHubConfig = {
+      token: githubToken.trim(),
+      owner: githubOwner.trim() || 'owen590',
+      repo: githubRepo.trim() || 'my-notes',
+      branch: githubBranch.trim() || 'main',
+    };
+    const quiet = opts?.quiet ?? false;
     try {
-      console.log('Testing WebDAV connection for download...');
-      await client.getDirectoryContents('/');
-      console.log('WebDAV connection successful for download');
-    } catch (error) {
-      console.error('WebDAV connection test failed for download:', error);
-      
-      let errorMsg = 'WebDAV连接失败：';
-      if (error instanceof Error) {
-        errorMsg += error.message;
-      } else {
-        errorMsg += '未知错误';
-      }
-      
-      if (isNutstore) {
-        errorMsg += '\n\n【坚果云用户提示】：\n1. 必须使用"第三方应用密码"，在坚果云官网设置->安全中生成\n2. 地址必须包含 /dav/，例如：https://dav.jianguoyun.com/dav/';
-      }
-      
-      throw new Error(errorMsg);
-    }
-
-    // Get directory contents
-    let contents;
-    try {
-      console.log('Getting directory contents for path:', dirPath);
-      const result = await client.getDirectoryContents(dirPath);
-      contents = Array.isArray(result) ? result : result.data;
-      console.log('Directory contents retrieved:', contents.length, 'items');
-      console.log('Contents:', contents.map(item => ({ filename: item.filename, type: item.type })));
-    } catch (error) {
-      console.log('Directory does not exist or is empty:', dirPath, error);
-      return []; // Return empty array if directory doesn't exist
-    }
-
-    // Filter for markdown files and notes.json
-    const markdownFiles = contents.filter(item => 
-      item.type === 'file' && 
-      item.filename.endsWith('.md') && 
-      !item.filename.startsWith('.')
-    );
-
-    const notesJsonFile = contents.find(item => 
-      item.type === 'file' && 
-      item.filename.endsWith('notes.json')
-    );
-
-    console.log('Found markdown files:', markdownFiles.length);
-    console.log('Markdown files:', markdownFiles.map(f => f.filename));
-    console.log('Found notes.json:', !!notesJsonFile);
-
-    const downloadedNotes: Note[] = [];
-    let notesMetadata: any[] = [];
-
-    // First, try to download notes.json for metadata
-    if (notesJsonFile) {
-      try {
-        // 处理文件名，可能是完整路径或相对路径
-        let notesJsonPath = notesJsonFile.filename;
-        if (!notesJsonPath.startsWith('/')) {
-          notesJsonPath = `${dirPath}${notesJsonPath}`;
-        }
-        notesJsonPath = notesJsonPath.replace(/\/+/g, '/');
-        
-        console.log('Downloading notes.json from:', notesJsonPath);
-        const notesJsonContent = await client.getFileContents(notesJsonPath, { format: 'text' });
-        notesMetadata = JSON.parse(notesJsonContent as string);
-        console.log('Notes metadata loaded:', notesMetadata.length, 'entries');
-      } catch (error) {
-        console.warn('Failed to load notes metadata:', error);
-      }
-    }
-
-    // Download each markdown file
-    for (const file of markdownFiles) {
-      try {
-        // 处理文件名，可能是完整路径或相对路径
-        let filePath = file.filename;
-        if (!filePath.startsWith('/')) {
-          filePath = `${dirPath}${filePath}`;
-        }
-        filePath = filePath.replace(/\/+/g, '/');
-        
-        console.log('Downloading file:', file.filename, 'from path:', filePath);
-        const content = await client.getFileContents(filePath, { format: 'text' });
-        const markdownContent = content as string;
-
-        // Parse markdown content and extract metadata
-        const lines = markdownContent.split('\n');
-        let title = 'Untitled Note';
-        let noteContent = markdownContent;
-        let noteId = '';
-        let createdAt = new Date().toISOString();
-        let updatedAt = new Date().toISOString();
-        let tags: string[] = [];
-        let notebookId = 'default';
-
-        // Extract title from first line if it's a heading
-        if (lines[0] && lines[0].startsWith('# ')) {
-          title = lines[0].substring(2).trim();
-        }
-
-        // Extract metadata from comments
-        let contentStartIndex = 0;
-        for (let i = 0; i < lines.length; i++) {
-          const line = lines[i];
-          if (line.includes('<!-- ID: ')) {
-            noteId = line.replace('<!-- ID: ', '').replace(' -->', '').trim();
-          } else if (line.includes('<!-- Created: ')) {
-            createdAt = line.replace('<!-- Created: ', '').replace(' -->', '').trim();
-          } else if (line.includes('<!-- Updated: ')) {
-            updatedAt = line.replace('<!-- Updated: ', '').replace(' -->', '').trim();
-          } else if (line.includes('<!-- Tags: ')) {
-            const tagsStr = line.replace('<!-- Tags: ', '').replace(' -->', '').trim();
-            tags = tagsStr ? tagsStr.split(', ').filter(tag => tag.trim()) : [];
-          } else if (line.includes('<!-- Notebook: ')) {
-            notebookId = line.replace('<!-- Notebook: ', '').replace(' -->', '').trim();
-          } else if (!line.startsWith('<!--') && !line.startsWith('#') && line.trim() !== '') {
-            // Found the start of actual content
-            contentStartIndex = i;
-            break;
-          }
-        }
-
-        // Extract actual content (skip title and metadata)
-        if (contentStartIndex > 0) {
-          noteContent = lines.slice(contentStartIndex).join('\n').trim();
-        } else {
-          // Fallback: remove title line and empty line after it
-          if (lines[0] && lines[0].startsWith('# ')) {
-            noteContent = lines.slice(2).join('\n').trim();
-          }
-        }
-
-        // If no ID found in metadata, try to extract from filename
-        if (!noteId) {
-          const fileName = file.filename.split('/').pop() || file.filename;
-          const match = fileName.match(/^([^-]+)-/);
-          if (match) {
-            noteId = match[1];
-          } else {
-            // Generate a new ID for legacy files
-            noteId = `imported-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
-          }
-        }
-
-        // Try to find metadata for this note from notes.json
-        let metadata = notesMetadata.find(meta => meta.id === noteId);
-
-        // Create note object
-        const note: Note = {
-          id: noteId,
-          title: title,
-          content: noteContent,
-          createdAt: metadata?.createdAt || createdAt,
-          updatedAt: metadata?.updatedAt || updatedAt,
-          tags: metadata?.tags || tags,
-          notebookId: metadata?.notebookId || notebookId
-        };
-
-        downloadedNotes.push(note);
-        console.log('Successfully downloaded note:', title, 'with ID:', noteId);
-
-      } catch (error) {
-        console.error('Failed to download file:', file.filename, error);
-      }
-    }
-
-    console.log('WebDAV download completed:', downloadedNotes.length, 'notes downloaded');
-    return downloadedNotes;
-  }, [syncFolder, deviceName]);
-
-  // Define syncToWebDAV with deletion support
-  const syncToWebDAV = useCallback(async (notes: Note[], url: string, username: string, password: string, shouldDeleteRemoved: boolean = false) => {
-    // Validate URL format
-    if (!url.startsWith('http://') && !url.startsWith('https://')) {
-      throw new Error('WebDAV URL必须以http://或https://开头');
-    }
-
-    // Additional URL validation
-    if (!url.endsWith('/')) {
-      url = url + '/';
-      console.log('Added trailing slash to URL:', url);
-    }
-
-    // Check if we're in a browser environment
-    const isBrowser = typeof window !== 'undefined' && !((window as any).Capacitor && (window as any).Capacitor.isNative);
-    
-    // Detect Nutstore (坚果云) to provide better tips and use proxy
-    const isNutstore = url.includes('jianguoyun.com');
-    
-    // Determine if we're in local development environment
-    const isLocalDev = isBrowser && (window.location.origin.includes('localhost') || window.location.origin.includes('127.0.0.1'));
-    
-    // Determine if we're in Vercel environment
-    const isVercel = isBrowser && window.location.hostname.includes('vercel.app');
-    
-    // Log environment information for debugging
-    console.log('WebDAV Environment Debug:', {
-      isBrowser: isBrowser,
-      origin: isBrowser ? window.location.origin : 'Not in browser',
-      isLocalDev: isLocalDev,
-      isVercel: isVercel,
-      isNutstore: isNutstore,
-      originalUrl: url
-    });
-    
-    // Use proxy path for Nutstore in both local development and Vercel environment
-    let clientUrl = url;
-    if (isBrowser && isNutstore) {
-      // For Nutstore, use the full proxy path that matches Vercel rewrite rules
-      clientUrl = '/dav/';
-      console.log('Using proxy URL for Nutstore:', clientUrl, 'in', isLocalDev ? 'local' : 'Vercel', 'environment');
-    }
-    
-    // Additional URL validation for Nutstore
-    if (isNutstore && !url.includes('/dav/')) {
-      console.warn('Nutstore URL should contain /dav/ path for proper access');
-    }
-
-    // Create WebDAV client
-    // 为坚果云创建特殊的客户端配置，与测试页面保持一致
-    const client = createClient(clientUrl, {
-      username,
-      password,
-      // 添加坚果云特定的请求头，与测试页面一致
-      headers: {
-        'User-Agent': 'Zenote WebDAV Client',
-        'Accept': '*/*',
-        'Cache-Control': 'no-cache'
-      }
-    });
-
-    console.log('Created WebDAV client:', {
-      url: url,
-      username: username
-    });
-
-    // Create a directory for the notes if it doesn't exist
-    let dirPath = syncFolder;
-    // Ensure folder ends with trailing slash
-    if (!dirPath.endsWith('/')) {
-      dirPath = dirPath + '/';
-    }
-    // Ensure folder starts with slash
-    if (!dirPath.startsWith('/')) {
-      dirPath = '/' + dirPath;
-    }
-
-    console.log('Attempting to sync to WebDAV:', {
-      baseUrl: url,
-      clientUrl: clientUrl,
-      dirPath: dirPath,
-      notesCount: notes.length
-    });
-
-    try {
-      console.log('Testing WebDAV connection...');
-      // Test connection by getting directory contents
-      await client.getDirectoryContents('/');
-      console.log('WebDAV connection successful');
-    } catch (error) {
-      console.error('WebDAV connection test failed:', error);
-      
-      let errorMsg = 'WebDAV连接失败：';
-      if (error instanceof Error) {
-        errorMsg += error.message;
-      } else {
-        errorMsg += '未知错误';
-      }
-      
-      if (isNutstore) {
-        errorMsg += '\n\n【坚果云用户提示】：\n1. 必须使用“第三方应用密码”，在坚果云官网设置->安全中生成\n2. 地址必须包含 /dav/，例如：https://dav.jianguoyun.com/dav/';
-      }
-      
-      throw new Error(errorMsg);
-    }
-
-    // Try to create directory
-    try {
-      console.log('Attempting to check/create directory:', dirPath);
-      
-      // Check if directory exists
-      let contents;
-      try {
-        contents = await client.getDirectoryContents(dirPath);
-        console.log('Directory already exists:', dirPath);
-      } catch (error) {
-        console.log('Directory does not exist, attempting to create:', dirPath);
-        // Directory doesn't exist, try to create it
-        // For Nutstore, we need a special approach
-        if (isNutstore) {
-          // Nutstore workaround: create an empty file in the directory
-          await client.putFileContents(`${dirPath}/.empty`, '', {
-            overwrite: true,
-            headers: {
-              'Content-Type': 'text/plain'
-            }
-          });
-          console.log('Created Nutstore directory via workaround:', dirPath);
-        } else {
-          // Standard WebDAV directory creation
-          await client.createDirectory(dirPath, { recursive: true });
-          console.log('Created directory successfully:', dirPath);
-        }
-      }
-    } catch (error) {
-      console.error('Directory operation failed:', error);
-      
-      let errorMsg = '目录操作失败：';
-      if (error instanceof Error) {
-        errorMsg += error.message;
-      } else {
-        errorMsg += '未知错误';
-      }
-      
-      if (isNutstore) {
-        errorMsg += '\n\n【坚果云用户提示】：\n1. 必须使用“第三方应用密码”，在坚果云官网设置->安全中生成\n2. 地址必须包含 /dav/，例如：https://dav.jianguoyun.com/dav/';
-      }
-      
-      throw new Error(errorMsg);
-    }
-
-    // Sync each note as a separate markdown file
-    let uploadCount = 0;
-    let failedCount = 0;
-
-    for (const note of notes) {
-      // 使用笔记ID生成文件名，确保跨设备唯一性
-      // 格式：noteId-safeTitle.md
-      const safeTitle = note.title?.trim() || '无标题';
-      // 移除文件名中可能导致问题的特殊字符
-      const sanitizedTitle = safeTitle.replace(/[<>:/"|?*]/g, '-');
-      // 限制文件名长度
-      const truncatedTitle = sanitizedTitle.substring(0, 30);
-      // 生成最终文件名：使用笔记ID确保唯一性
-      const noteFileName = `${note.id}-${truncatedTitle}.md`;
-      const notePath = `${dirPath}${noteFileName}`;
-
-      // Create markdown content with metadata
-      const markdownContent = `# ${note.title || 'Untitled Note'}
-
-<!-- Zenote Metadata -->
-<!-- ID: ${note.id} -->
-<!-- Created: ${note.createdAt} -->
-<!-- Updated: ${note.updatedAt} -->
-<!-- Device: ${deviceName} -->
-<!-- Tags: ${note.tags?.join(', ') || ''} -->
-<!-- Notebook: ${note.notebookId || 'default'} -->
-
-${note.content}`;
-
-      console.log(`Uploading note: ${note.title || 'Untitled Note'} to ${notePath}`);
-
-      // Upload the note to WebDAV
-      try {
-        await client.putFileContents(notePath, markdownContent, {
-          overwrite: true,
-          headers: {
-            'Content-Type': 'text/markdown'
-          }
-        });
-
-        console.log('Note upload successful:', note.title || 'Untitled Note');
-        uploadCount++;
-      } catch (error) {
-        failedCount++;
-        console.error('Note upload error:', error);
-        
-        // If it's an authentication error, stop the whole process
-        if (error instanceof Error && (error.message.includes('401') || error.message.includes('403'))) {
-          throw new Error(`身份验证失败：${error.message}`);
-        }
-      }
-    }
-
-    console.log('Note upload summary:', {
-      totalNotes: notes.length,
-      uploaded: uploadCount,
-      failed: failedCount
-    });
-
-    // If all notes failed to upload, this is a critical error
-    if (failedCount === notes.length) {
-      throw new Error('所有笔记上传失败，请检查WebDAV配置和网络连接');
-    }
-
-    // Also upload a notes.json file with all note metadata
-    const notesJsonPath = `${dirPath}notes.json`;
-    const notesMetadata = notes.map(note => ({
-      id: note.id,
-      title: note.title,
-      createdAt: note.createdAt,
-      updatedAt: note.updatedAt,
-      tags: note.tags,
-      notebookId: note.notebookId
-    }));
-
-    const notesJsonContent = JSON.stringify(notesMetadata, null, 2);
-
-    console.log('Uploading notes metadata to:', notesJsonPath);
-
-    try {
-      await client.putFileContents(notesJsonPath, notesJsonContent, {
-        overwrite: true,
-        headers: {
-          'Content-Type': 'application/json'
-        }
-      });
-      console.log('Notes metadata upload successful');
-    } catch (error) {
-      console.error('Notes metadata upload error:', error);
-      // This is not fatal, continue with sync completion
-    }
-
-    // Handle deletion of removed notes if requested
-    let deletedCount = 0;
-    if (shouldDeleteRemoved) {
-      console.log('Deletion sync is enabled, checking for files to delete...');
-      try {
-        console.log('Checking for files to delete...');
-        
-        // Get current files in the directory
-        const currentContents = await client.getDirectoryContents(dirPath);
-        const currentMarkdownFiles = (Array.isArray(currentContents) ? currentContents : currentContents.data).filter(item => 
-          item.type === 'file' && 
-          item.filename.endsWith('.md') && 
-          !item.filename.startsWith('.')
+      setSyncInProgress(true);
+      syncInProgressRef.current = true;
+      if (!quiet) {
+        setSyncStatus(
+          mode === 'pull'
+            ? '正在从 GitHub 下载笔记...'
+            : mode === 'push'
+              ? '正在上传笔记到 GitHub...'
+              : '正在进行双向同步...',
         );
-
-        console.log('Found cloud files:', currentMarkdownFiles.length);
-        console.log('Local notes count:', notes.length);
-        console.log('Cloud files:', currentMarkdownFiles.map(f => f.filename));
-        console.log('Local note IDs:', notes.map(n => n.id));
-
-        // Find files that should be deleted (exist in cloud but not in local notes)
-        for (const cloudFile of currentMarkdownFiles) {
-          const fileName = cloudFile.filename.split('/').pop() || cloudFile.filename;
-          console.log('Checking cloud file:', fileName);
-          
-          // Extract note ID from filename (format: noteId-title.md)
-          const match = fileName.match(/^([^-]+)-/);
-          if (match) {
-            const fileNoteId = match[1];
-            console.log('Extracted note ID from file:', fileNoteId);
-            
-            // Check if this note ID exists in current notes
-            const correspondingNote = notes.find(note => note.id === fileNoteId);
-
-            if (!correspondingNote) {
-              console.log('Note ID', fileNoteId, 'not found in local notes, marking for deletion');
-              // This file should be deleted
-              try {
-                let deleteFilePath = cloudFile.filename;
-                if (!deleteFilePath.startsWith('/')) {
-                  deleteFilePath = `${dirPath}${deleteFilePath}`;
-                }
-                deleteFilePath = deleteFilePath.replace(/\/+/g, '/');
-                
-                console.log('Deleting removed file:', fileName, 'for note ID:', fileNoteId, 'at path:', deleteFilePath);
-                await client.deleteFile(deleteFilePath);
-                deletedCount++;
-                console.log('Successfully deleted file:', fileName);
-              } catch (deleteError) {
-                console.error('Failed to delete file:', fileName, deleteError);
-              }
-            } else {
-              console.log('Note ID', fileNoteId, 'found in local notes, keeping file');
-            }
-          }
-        }
-      } catch (error) {
-        console.error('Error during deletion check:', error);
-        // Don't fail the entire sync for deletion errors
       }
-    } else {
-      console.log('Deletion sync is disabled, skipping file deletion check');
+      const result = await reconcileGitHub(config, notes, deletedNoteIds, githubState, {
+        mode,
+        syncDeletion,
+      });
+      if (result.notes !== notes) setNotes(result.notes);
+      setGithubState(result.state);
+      if (result.deletedNoteIds !== deletedNoteIds) setDeletedNoteIds(result.deletedNoteIds);
+      // 标记已同步，避免自动同步重复触发
+      lastAutoSyncHashRef.current = notesFingerprint(result.notes);
+      const sm = result.summary;
+      const message = `同步成功！导入${sm.imported}个，更新${sm.updated}个，上传${sm.uploaded}个，删除${sm.deleted}个${sm.conflicts > 0 ? `，冲突${sm.conflicts}个（已保留到冲突备份）` : ''}，共${result.notes.length}个笔记`;
+      if (!quiet) setSyncStatus(message);
+      console.log('[GitHub sync]', message, sm);
+    } catch (error) {
+      const errorMessage = error instanceof Error ? error.message : '未知错误';
+      console.error('GitHub sync error:', error);
+      setSyncStatus(`同步失败: ${errorMessage}`);
+    } finally {
+      setSyncInProgress(false);
+      syncInProgressRef.current = false;
+      if (!quiet) {
+        setTimeout(() => {
+          setSyncStatus('');
+        }, 5000);
+      }
+      // 若同步期间本地又有新改动，安排一次跟进同步
+      if (autoSyncEnabled && githubToken.trim()) {
+        if (notesFingerprint(notesRef.current) !== lastAutoSyncHashRef.current) {
+          if (autoSyncFollowUpTimer.current) clearTimeout(autoSyncFollowUpTimer.current);
+          autoSyncFollowUpTimer.current = setTimeout(() => {
+            runGitHubSyncRef.current('bidirectional', { quiet: true });
+          }, 5000);
+        }
+      }
     }
-
-    // Final check: ensure at least some notes were uploaded
-    if (uploadCount === 0 && notes.length > 0) {
-      throw new Error('未上传任何笔记，请检查WebDAV服务器配置和网络连接');
-    }
-
-    console.log('WebDAV sync process completed successfully');
-    console.log(`同步结果：共 ${notes.length} 个笔记，成功上传 ${uploadCount} 个，失败 ${failedCount} 个${shouldDeleteRemoved ? `，删除 ${deletedCount} 个` : ''}`);
-  }, [syncFolder, deviceName]);
+  };
+  const runGitHubSyncRef = useRef(runGitHubSync);
+  runGitHubSyncRef.current = runGitHubSync;
 
   // --- Effects ---
   useEffect(() => {
     localStorage.setItem('zenote_notes', JSON.stringify(notes));
   }, [notes]);
+
+  // 自动同步：配置好 Token 后，启动时同步一次；之后笔记变化后 10 秒防抖同步一次
+  useEffect(() => {
+    if (!autoSyncEnabled || !githubToken.trim()) return;
+    const hash = notesFingerprint(notes);
+    if (hash === lastAutoSyncHashRef.current) return;
+    const timer = setTimeout(() => {
+      if (syncInProgressRef.current) return;
+      runGitHubSyncRef.current('bidirectional', { quiet: true });
+    }, 10000);
+    return () => clearTimeout(timer);
+  }, [notes, autoSyncEnabled, githubToken]);
 
   useEffect(() => {
     if (darkMode) {
@@ -1203,210 +747,10 @@ ${note.content}`;
 
 
 
-  // Handle bidirectional sync (download + upload) - 完整功能版本
-  const handleBidirectionalSync = async () => {
-    if (!syncUrl || !syncUsername || !syncPassword) {
-      setSyncStatus('请先完整配置WebDAV同步设置');
-      return;
-    }
-
-    try {
-      setSyncInProgress(true);
-      setSyncStatus('正在进行双向同步...');
-
-      console.log('Starting bidirectional sync with credentials:', {
-        url: syncUrl,
-        username: syncUsername,
-        passwordLength: syncPassword.length,
-        syncDeletion: syncDeletion,
-        deletedNoteIds: Array.from(deletedNoteIds)
-      });
-
-      // Step 1: First upload local notes and delete removed ones from cloud
-      setSyncStatus('正在同步本地删除到WebDAV...');
-      console.log('Starting WebDAV upload with deletion enabled:', syncDeletion);
-      
-      // Upload current local notes and delete removed ones from cloud
-      await syncToWebDAV(notes, syncUrl, syncUsername, syncPassword, syncDeletion);
-      console.log('WebDAV upload (including deletions) completed successfully');
-
-      // Step 2: Download notes from WebDAV (which now reflects our deletions)
-      setSyncStatus('正在从WebDAV下载笔记...');
-      console.log('Starting WebDAV download...');
-      const downloadedNotes = await syncFromWebDAV(syncUrl, syncUsername, syncPassword);
-      console.log('WebDAV download completed successfully, downloaded:', downloadedNotes.length, 'notes');
-
-      // Step 3: Merge downloaded notes with local notes (only keep what should be kept)
-      setSyncStatus('正在合并笔记...');
-      const currentLocalNoteIds = new Set(notes.map(note => note.id));
-      const mergedNotes = [...notes];
-      let importedCount = 0;
-      let updatedCount = 0;
-      let skippedDeletedCount = 0;
-
-      for (const downloadedNote of downloadedNotes) {
-        try {
-          // Check if this note was previously deleted by the user
-          if (deletedNoteIds.has(downloadedNote.id)) {
-            console.log('Skipping deleted note:', downloadedNote.title, 'ID:', downloadedNote.id);
-            skippedDeletedCount++;
-            continue; // Skip reimporting deleted notes
-          }
-          
-          if (currentLocalNoteIds.has(downloadedNote.id)) {
-            // Note exists locally, check if remote version is newer
-            const existingNoteIndex = mergedNotes.findIndex(note => note.id === downloadedNote.id);
-            if (existingNoteIndex >= 0) {
-              const existingNote = mergedNotes[existingNoteIndex];
-              if (new Date(downloadedNote.updatedAt) > new Date(existingNote.updatedAt)) {
-                mergedNotes[existingNoteIndex] = downloadedNote;
-                updatedCount++;
-                console.log('Updated existing note:', downloadedNote.title);
-              }
-            }
-          } else {
-            // This is a truly new note, add it
-            mergedNotes.push(downloadedNote);
-            importedCount++;
-            console.log('Imported new note:', downloadedNote.title);
-          }
-        } catch (noteError) {
-          console.error('Error processing downloaded note:', downloadedNote.title, noteError);
-        }
-      }
-
-      // Update local notes if there were changes
-      if (importedCount > 0 || updatedCount > 0) {
-        setNotes(mergedNotes);
-        console.log('Local notes updated:', { imported: importedCount, updated: updatedCount, skippedDeleted: skippedDeletedCount });
-      }
-
-      // Show success message with summary
-      const message = `双向同步成功！导入${importedCount}个新笔记，更新${updatedCount}个笔记，跳过${skippedDeletedCount}个已删除笔记，共同步${mergedNotes.length}个笔记`;
-      setSyncStatus(message);
-      console.log(message);
-      
-    } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : '未知错误';
-      console.error('Bidirectional sync error details:', error);
-      setSyncStatus(`双向同步失败: ${errorMessage}`);
-    } finally {
-      setSyncInProgress(false);
-
-      // 5秒后清除状态消息
-      setTimeout(() => {
-        setSyncStatus('');
-      }, 5000);
-    }
-  };
-
-  // Handle download only
-  const handleDownloadSync = async () => {
-    if (!webdavEnabled || !syncUrl || !syncUsername || !syncPassword) {
-      setSyncStatus('请先完整配置WebDAV同步设置');
-      return;
-    }
-
-    try {
-      setSyncInProgress(true);
-      setSyncStatus('正在从WebDAV下载笔记...');
-
-      console.log('Starting download-only sync with credentials:', {
-        url: syncUrl,
-        username: syncUsername,
-        passwordLength: syncPassword.length,
-        webdavEnabled: webdavEnabled,
-        syncFolder: syncFolder
-      });
-
-      // Download notes from WebDAV
-      console.log('Starting WebDAV download...');
-      const downloadedNotes = await syncFromWebDAV(syncUrl, syncUsername, syncPassword);
-      console.log('WebDAV download completed successfully');
-
-      // Merge downloaded notes with local notes
-      const mergedNotes = [...notes];
-      let importedCount = 0;
-      let updatedCount = 0;
-
-      for (const downloadedNote of downloadedNotes) {
-        const existingNoteIndex = mergedNotes.findIndex(note => note.id === downloadedNote.id);
-        
-        if (existingNoteIndex >= 0) {
-          // Note exists, check if remote version is newer
-          const existingNote = mergedNotes[existingNoteIndex];
-          if (new Date(downloadedNote.updatedAt) > new Date(existingNote.updatedAt)) {
-            mergedNotes[existingNoteIndex] = downloadedNote;
-            updatedCount++;
-            console.log('Updated existing note:', downloadedNote.title);
-          }
-        } else {
-          // New note, add it
-          mergedNotes.push(downloadedNote);
-          importedCount++;
-          console.log('Imported new note:', downloadedNote.title);
-        }
-      }
-
-      // Update local notes if there were changes
-      if (importedCount > 0 || updatedCount > 0) {
-        setNotes(mergedNotes);
-        console.log('Local notes updated:', { imported: importedCount, updated: updatedCount });
-        setSyncStatus(`下载成功！导入${importedCount}个新笔记，更新${updatedCount}个笔记`);
-      } else {
-        setSyncStatus('下载完成，没有新的笔记需要导入');
-      }
-    } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : '未知错误';
-      console.error('Download sync error details:', error);
-      setSyncStatus(`下载失败: ${errorMessage}`);
-    } finally {
-      setSyncInProgress(false);
-
-      // 5秒后清除状态消息
-      setTimeout(() => {
-        setSyncStatus('');
-      }, 5000);
-    }
-  };
-
-  const handleManualSync = async () => {
-    if (!webdavEnabled || !syncUrl || !syncUsername || !syncPassword) {
-      setSyncStatus('请先完整配置WebDAV同步设置');
-      return;
-    }
-
-    try {
-      setSyncInProgress(true);
-      setSyncStatus(t('syncing'));
-
-      console.log('Manual sync started with credentials:', {
-        url: syncUrl,
-        username: syncUsername,
-        passwordLength: syncPassword.length,
-        webdavEnabled: webdavEnabled
-      });
-
-      // Perform actual WebDAV sync (upload only, no deletion)
-      console.log('Starting WebDAV sync...');
-      await syncToWebDAV(notes, syncUrl, syncUsername, syncPassword, false);
-      console.log('WebDAV sync completed successfully');
-
-      // Show success message with summary
-      setSyncStatus(`${t('syncSuccess')}，共${notes.length}个笔记`);
-    } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : '未知错误';
-      console.error('Sync error details:', error);
-      setSyncStatus(`${t('syncError')}: ${errorMessage}`);
-    } finally {
-      setSyncInProgress(false);
-
-      // 5秒后清除状态消息
-      setTimeout(() => {
-        setSyncStatus('');
-      }, 5000);
-    }
-  };
+  // GitHub 同步：双向 / 仅下载 / 仅上传
+  const handleBidirectionalSync = () => runGitHubSync('bidirectional');
+  const handleDownloadSync = () => runGitHubSync('pull');
+  const handleManualSync = () => runGitHubSync('push');
 
   const handleDeleteNote = (id: string) => {
     try {
@@ -2141,6 +1485,7 @@ ${note.content}`;
               className="flex-1 flex flex-col items-center justify-center p-3 rounded-lg hover:bg-red-50 dark:hover:bg-red-900/20 transition-colors text-red-500"
               onClick={() => {
                 // 实现删除功能
+                setDeletedNoteIds(prev => new Set([...prev, ...selectedNoteIds]));
                 setNotes(notes.filter(note => !selectedNoteIds.includes(note.id)));
                 // 如果当前编辑的笔记被删除，重置activeNoteId
                 if (activeNoteId && selectedNoteIds.includes(activeNoteId)) {
@@ -2165,47 +1510,40 @@ ${note.content}`;
   const SettingsModal = () => {
     // 修复输入框失去焦点问题：使用局部变量保存初始值，避免直接依赖App状态
     const initialLanguage = language;
-    const initialWebdavEnabled = webdavEnabled;
-    const initialSyncUrl = syncUrl;
-    const initialSyncUsername = syncUsername;
-    const initialSyncPassword = syncPassword;
-    const initialSyncFolder = syncFolder;
+    const initialGithubToken = githubToken;
+    const initialGithubOwner = githubOwner;
+    const initialGithubRepo = githubRepo;
+    const initialGithubBranch = githubBranch;
     const initialSyncDeletion = syncDeletion;
     const initialAutoSyncEnabled = autoSyncEnabled;
-    const initialDeviceName = deviceName;
 
     // 使用本地状态管理，避免直接依赖App组件状态导致的重新渲染
     const [localLanguage, setLocalLanguage] = useState(initialLanguage);
-    // 临时变量，因为我们移除了 WebDAV 开关
-    const localWebdavEnabled = true;
-    const [localSyncUrl, setLocalSyncUrl] = useState(initialSyncUrl);
-    const [localSyncUsername, setLocalSyncUsername] = useState(initialSyncUsername);
-    const [localSyncPassword, setLocalSyncPassword] = useState(initialSyncPassword);
-    const [localSyncFolder, setLocalSyncFolder] = useState(initialSyncFolder);
+    const [localGithubToken, setLocalGithubToken] = useState(initialGithubToken);
+    const [localGithubOwner, setLocalGithubOwner] = useState(initialGithubOwner);
+    const [localGithubRepo, setLocalGithubRepo] = useState(initialGithubRepo);
+    const [localGithubBranch, setLocalGithubBranch] = useState(initialGithubBranch);
     const [localSyncDeletion, setLocalSyncDeletion] = useState(initialSyncDeletion);
     const [localAutoSyncEnabled, setLocalAutoSyncEnabled] = useState(initialAutoSyncEnabled);
-    const [localDeviceName, setLocalDeviceName] = useState(initialDeviceName);
 
     const handleSaveSettings = (closeModal = true) => {
       // Save language settings
       localStorage.setItem('zenote_language', localLanguage);
       setLanguage(localLanguage);
 
-      // Save sync settings - webdavEnabled 现在始终为 true
-      localStorage.setItem('zenote_sync_url', localSyncUrl);
-      setSyncUrl(localSyncUrl);
-      localStorage.setItem('zenote_sync_username', localSyncUsername);
-      setSyncUsername(localSyncUsername);
-      localStorage.setItem('zenote_sync_password', localSyncPassword);
-      setSyncPassword(localSyncPassword);
-      localStorage.setItem('zenote_sync_folder', localSyncFolder);
-      setSyncFolder(localSyncFolder);
+      // Save GitHub sync settings
+      localStorage.setItem('zenote_github_token', localGithubToken);
+      setGithubToken(localGithubToken);
+      localStorage.setItem('zenote_github_owner', localGithubOwner);
+      setGithubOwner(localGithubOwner);
+      localStorage.setItem('zenote_github_repo', localGithubRepo);
+      setGithubRepo(localGithubRepo);
+      localStorage.setItem('zenote_github_branch', localGithubBranch);
+      setGithubBranch(localGithubBranch);
       localStorage.setItem('zenote_sync_deletion', localSyncDeletion.toString());
       setSyncDeletion(localSyncDeletion);
       localStorage.setItem('zenote_auto_sync', localAutoSyncEnabled.toString());
       setAutoSyncEnabled(localAutoSyncEnabled);
-      localStorage.setItem('zenote_device_name', localDeviceName);
-      setDeviceName(localDeviceName);
 
       if (closeModal) {
         setShowSettings(false);
@@ -2282,7 +1620,7 @@ ${note.content}`;
               <div className="space-y-6">
 
 
-                {/* WebDAV Sync Settings */}
+                {/* GitHub Sync Settings */}
                 <div className="border border-zinc-200 dark:border-zinc-800 rounded-xl p-3">
                   <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
                     <div className="flex items-center gap-4">
@@ -2348,67 +1686,51 @@ ${note.content}`;
 
                   <div className="space-y-3">
                     <div>
-                      <label className="block text-sm font-medium text-zinc-700 dark:text-zinc-300 mb-1">{t('serverUrl')}</label>
+                      <label className="block text-sm font-medium text-zinc-700 dark:text-zinc-300 mb-1">{t('githubToken')}</label>
+                      <input
+                        type="password"
+                        value={localGithubToken}
+                        onChange={(e) => setLocalGithubToken(e.target.value)}
+                        placeholder="github_pat_... 或 ghp_..."
+                        className="w-full px-3 py-2 border border-zinc-300 dark:border-zinc-700 rounded-lg bg-white dark:bg-zinc-800 text-zinc-900 dark:text-zinc-100 focus:outline-none focus:ring-2 focus:ring-accent-500 focus:border-transparent"
+                      />
+                      <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-1">{t('githubTokenTip')}</p>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-sm font-medium text-zinc-700 dark:text-zinc-300 mb-1">{t('githubOwner')}</label>
+                        <input
+                          type="text"
+                          value={localGithubOwner}
+                          onChange={(e) => setLocalGithubOwner(e.target.value)}
+                          placeholder="owen590"
+                          className="w-full px-3 py-2 border border-zinc-300 dark:border-zinc-700 rounded-lg bg-white dark:bg-zinc-800 text-zinc-900 dark:text-zinc-100 focus:outline-none focus:ring-2 focus:ring-accent-500 focus:border-transparent"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-sm font-medium text-zinc-700 dark:text-zinc-300 mb-1">{t('githubRepo')}</label>
+                        <input
+                          type="text"
+                          value={localGithubRepo}
+                          onChange={(e) => setLocalGithubRepo(e.target.value)}
+                          placeholder="my-notes"
+                          className="w-full px-3 py-2 border border-zinc-300 dark:border-zinc-700 rounded-lg bg-white dark:bg-zinc-800 text-zinc-900 dark:text-zinc-100 focus:outline-none focus:ring-2 focus:ring-accent-500 focus:border-transparent"
+                        />
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="block text-sm font-medium text-zinc-700 dark:text-zinc-300 mb-1">{t('githubBranch')}</label>
                       <input
                         type="text"
-                        value={localSyncUrl}
-                        onChange={(e) => setLocalSyncUrl(e.target.value)}
-                        placeholder="https://dav.jianguoyun.com/dav/"
+                        value={localGithubBranch}
+                        onChange={(e) => setLocalGithubBranch(e.target.value)}
+                        placeholder="main"
                         className="w-full px-3 py-2 border border-zinc-300 dark:border-zinc-700 rounded-lg bg-white dark:bg-zinc-800 text-zinc-900 dark:text-zinc-100 focus:outline-none focus:ring-2 focus:ring-accent-500 focus:border-transparent"
                       />
                     </div>
-
-                    <div className="grid grid-cols-2 gap-3">
-                      <div>
-                        <label className="block text-sm font-medium text-zinc-700 dark:text-zinc-300 mb-1">{t('username')}</label>
-                        <input
-                          type="text"
-                          value={localSyncUsername}
-                          onChange={(e) => setLocalSyncUsername(e.target.value)}
-                          disabled={!localWebdavEnabled}
-                          className={`w-full px-3 py-2 border ${localWebdavEnabled ? 'border-zinc-300 dark:border-zinc-700' : 'border-zinc-200 dark:border-zinc-800'} rounded-lg bg-white dark:bg-zinc-800 text-zinc-900 dark:text-zinc-100 focus:outline-none focus:ring-2 focus:ring-accent-500 focus:border-transparent ${!localWebdavEnabled ? 'opacity-50 cursor-not-allowed' : ''}`}
-                        />
-                      </div>
-
-                      <div>
-                        <label className="block text-sm font-medium text-zinc-700 dark:text-zinc-300 mb-1">{t('password')}</label>
-                        <input
-                          type="password"
-                          value={localSyncPassword}
-                          onChange={(e) => setLocalSyncPassword(e.target.value)}
-                          disabled={!localWebdavEnabled}
-                          className={`w-full px-3 py-2 border ${localWebdavEnabled ? 'border-zinc-300 dark:border-zinc-700' : 'border-zinc-200 dark:border-zinc-800'} rounded-lg bg-white dark:bg-zinc-800 text-zinc-900 dark:text-zinc-100 focus:outline-none focus:ring-2 focus:ring-accent-500 focus:border-transparent ${!localWebdavEnabled ? 'opacity-50 cursor-not-allowed' : ''}`}
-                        />
-                      </div>
-                    </div>
-
-                    <div className="grid grid-cols-2 gap-3">
-                      <div>
-                        <label className="block text-sm font-medium text-zinc-700 dark:text-zinc-300 mb-1">{t('syncFolder')}</label>
-                        <input
-                          type="text"
-                          value={localSyncFolder}
-                          onChange={(e) => setLocalSyncFolder(e.target.value)}
-                          disabled={!localWebdavEnabled}
-                          placeholder="zenote-notes/"
-                          className={`w-full px-3 py-2 border ${localWebdavEnabled ? 'border-zinc-300 dark:border-zinc-700' : 'border-zinc-200 dark:border-zinc-800'} rounded-lg bg-white dark:bg-zinc-800 text-zinc-900 dark:text-zinc-100 focus:outline-none focus:ring-2 focus:ring-accent-500 focus:border-transparent ${!localWebdavEnabled ? 'opacity-50 cursor-not-allowed' : ''}`}
-                        />
-                      </div>
-                      
-                      <div>
-                        <label className="block text-sm font-medium text-zinc-700 dark:text-zinc-300 mb-1">{t('deviceName')}</label>
-                        <input
-                          type="text"
-                          value={localDeviceName}
-                          onChange={(e) => setLocalDeviceName(e.target.value)}
-                          disabled={!localWebdavEnabled}
-                          placeholder="输入设备名，用于同步文件名前缀"
-                          className={`w-full px-3 py-2 border ${localWebdavEnabled ? 'border-zinc-300 dark:border-zinc-700' : 'border-zinc-200 dark:border-zinc-800'} rounded-lg bg-white dark:bg-zinc-800 text-zinc-900 dark:text-zinc-100 focus:outline-none focus:ring-2 focus:ring-accent-500 focus:border-transparent ${!localWebdavEnabled ? 'opacity-50 cursor-not-allowed' : ''}`}
-                        />
-                      </div>
-                    </div>
-
-
                   </div>
 
 
@@ -2436,8 +1758,8 @@ ${note.content}`;
                   handleSaveSettings(false);
                   handleBidirectionalSync();
                 }}
-                disabled={syncInProgress || !localSyncUrl || !localSyncUsername || !localSyncPassword}
-                className={`px-6 py-2 rounded-lg font-medium transition-colors flex items-center justify-center gap-2 ${!localSyncUrl || !localSyncUsername || !localSyncPassword ? 'bg-zinc-300 dark:bg-zinc-600 text-zinc-500 dark:text-zinc-400 cursor-not-allowed' : syncInProgress ? 'bg-accent-400 dark:bg-accent-700 text-white' : 'bg-accent-600 hover:bg-accent-700 dark:bg-accent-600 dark:hover:bg-accent-700 text-white'}`}
+                disabled={syncInProgress || !localGithubToken}
+                className={`px-6 py-2 rounded-lg font-medium transition-colors flex items-center justify-center gap-2 ${!localGithubToken ? 'bg-zinc-300 dark:bg-zinc-600 text-zinc-500 dark:text-zinc-400 cursor-not-allowed' : syncInProgress ? 'bg-accent-400 dark:bg-accent-700 text-white' : 'bg-accent-600 hover:bg-accent-700 dark:bg-accent-600 dark:hover:bg-accent-700 text-white'}`}
               >
                 {syncInProgress ? (
                   <>
