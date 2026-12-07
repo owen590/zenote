@@ -23,8 +23,9 @@ import {
   type SyncMode,
 } from './services/githubSync';
 
+import NoteEditor from './components/NoteEditor';
+
 // Lazy load heavy components for faster initial load
-const NoteEditor = React.lazy(() => import('./components/NoteEditor'));
 const ShareCard = React.lazy(() => import('./components/ShareCard'));
 const GeminiSettings = React.lazy(() => import('./components/GeminiSettings'));
 
@@ -1815,18 +1816,16 @@ const App: React.FC = () => {
       {/* Editor Area */}
       <div className={`flex-1 flex flex-col h-full ${mobileView === ViewMode.LIST ? 'hidden md:flex' : 'flex z-20 fixed inset-0 md:static bg-white dark:bg-zinc-900'}`}>
         {activeNote ? (
-          <React.Suspense fallback={<LoadingComponent />}>
-            <NoteEditor
-              note={activeNote}
-              onUpdate={handleUpdateNote}
-              onDelete={handleDeleteNote}
-              onShare={(n) => setNoteToShare(n)}
-              onBack={() => setMobileView(ViewMode.LIST)}
-              t={t}
-              fontSize={fontSize}
-              setFontSize={setFontSize}
-            />
-          </React.Suspense>
+          <NoteEditor
+            note={activeNote}
+            onUpdate={handleUpdateNote}
+            onDelete={handleDeleteNote}
+            onShare={(n) => setNoteToShare(n)}
+            onBack={() => setMobileView(ViewMode.LIST)}
+            t={t}
+            fontSize={fontSize}
+            setFontSize={setFontSize}
+          />
         ) : (
           <div className="flex-1 flex flex-col items-center justify-center text-zinc-400 bg-zinc-50/50 dark:bg-zinc-900/50">
             <div className="w-16 h-16 rounded-2xl bg-zinc-100 dark:bg-zinc-800 flex items-center justify-center mb-4 shadow-inner">

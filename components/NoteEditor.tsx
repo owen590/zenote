@@ -202,7 +202,7 @@ const NoteEditor: React.FC<NoteEditorProps> = ({ note, onUpdate, onDelete, onSha
       action: (t, s, e) => ({ newText: t, newCursor: s }) // UI handled separately
     }
   };
-  const [isPreview, setIsPreview] = useState(false);
+  const [isPreview, setIsPreview] = useState(true);
   const [isAiLoading, setIsAiLoading] = useState(false);
   const [showAiMenu, setShowAiMenu] = useState(false);
   const [aiMessage, setAiMessage] = useState<string | null>(null);
@@ -250,6 +250,11 @@ const NoteEditor: React.FC<NoteEditorProps> = ({ note, onUpdate, onDelete, onSha
     // Auto-resize on load
     adjustTextareaHeight();
   }, [note.id, note.content]);
+
+  // 打开笔记时默认进预览；空笔记（刚新建的）直接进编辑
+  useEffect(() => {
+    setIsPreview(note.content.trim().length > 0);
+  }, [note.id]);
 
   const adjustTextareaHeight = () => {
     const textarea = textareaRef.current;
